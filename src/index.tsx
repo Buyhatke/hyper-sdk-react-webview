@@ -1,5 +1,5 @@
 import { Platform, NativeModules } from 'react-native';
-import React, { Component } from 'react';
+import React, { useRef, useCallback } from 'react';
 import { WebView } from 'react-native-webview';
 import type { HyperWebViewProps, HyperWebViewNativeModule } from './types';
 
@@ -24,87 +24,86 @@ export type { HyperWebViewProps } from './types';
  *
  * This component wraps react-native-webview and adds HyperWebView services
  * for UPI Intent integration. It works with both Old and New Architecture.
+ * Ref is forwarded to the inner WebView so goBack, goForward, reload, etc. work.
  *
  * @example
  * ```tsx
  * import HyperWebView from 'hyper-sdk-react-webview';
  *
  * <HyperWebView
+ *   ref={webViewRef}
  *   source={{ uri: 'https://example.com' }}
  *   iframeIntegration={true}
  *   style={{ flex: 1 }}
  * />
  * ```
  */
-export default class HyperWebView extends Component<HyperWebViewProps> {
-  // private webViewRef = createRef<WebView>();
-  private isInitialized = false;
-  private reactTag: number | null = null;
+const HyperWebView = React.forwardRef<WebView, HyperWebViewProps>(
+  function HyperWebView({ iframeIntegration, onLoadStart, onNavigationStateChange, ...webViewProps }, ref) {
+    const isInitializedRef = useRef(false);
+    const reactTagRef = useRef<number | null>(null);
 
-  componentWillUnmount() {
-    // Clean up HyperWebView services
-    if (this.reactTag) {
-      HyperWebViewModule.cleanupHyperWebView(this.reactTag);
-    }
-  }
-
-  private async initializeHyperWebView(reactTag: number) {
-    if (this.isInitialized) return;
-
-    try {
-      await HyperWebViewModule.initializeHyperWebView(
-        reactTag,
-        this.props.iframeIntegration || false
-      );
-      this.isInitialized = true;
-      this.reactTag = reactTag;
-      console.log('HyperWebView initialized successfully with tag:', reactTag);
-    } catch (error) {
-      console.warn('Failed to initialize HyperWebView:', error);
-    }
-  }
-
-  private handleLoadStart = (event: any) => {
-    // Try to get the native tag from the event target
-    if (!this.isInitialized && event?.nativeEvent?.target) {
-      const reactTag = event.nativeEvent.target;
-      if (typeof reactTag === 'number') {
-        console.log('HyperWebView: Initializing HyperWebView');
-        this.initializeHyperWebView(reactTag);
+    const initializeHyperWebView = useCallback(async (reactTag: number) => {
+      if (isInitializedRef.current) return;
+      try {
+        await HyperWebViewModule.initializeHyperWebView(
+          reactTag,
+          iframeIntegration || false
+        );
+        isInitializedRef.current = true;
+        reactTagRef.current = reactTag;
+        console.log('HyperWebView initialized successfully with tag:', reactTag);
+      } catch (error) {
+        console.warn('Failed to initialize HyperWebView:', error);
       }
-    }
+    }, [iframeIntegration]);
 
-    // Call original handler if provided
-    if (this.props.onLoadStart) {
-      this.props.onLoadStart(event);
-    }
-  };
+    React.useEffect(() => {
+      return () => {
+        const reactTag = reactTagRef.current;
+        if (reactTag != null) {
+          HyperWebViewModule.cleanupHyperWebView(reactTag);
+        }
+      };
+    }, []);
 
-  private handleNavigationStateChange = (navState: any) => {
-    // Attach HyperWebView services when navigation state changes
-    if (this.isInitialized && this.reactTag) {
-      console.log('HyperWebView: attach on HyperWebView');
-      HyperWebViewModule.attachHyperWebView(this.reactTag).catch((error) =>
-        console.warn('Failed to attach HyperWebView:', error)
-      );
-    }
+    const handleLoadStart = useCallback(
+      (event: any) => {
+        if (!isInitializedRef.current && event?.nativeEvent?.target) {
+          const reactTag = event.nativeEvent.target;
+          if (typeof reactTag === 'number') {
+            console.log('HyperWebView: Initializing HyperWebView');
+            initializeHyperWebView(reactTag);
+          }
+        }
+        onLoadStart?.(event);
+      },
+      [initializeHyperWebView, onLoadStart]
+    );
 
-    // Call original handler if provided
-    if (this.props.onNavigationStateChange) {
-      this.props.onNavigationStateChange(navState);
-    }
-  };
-
-  render() {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { iframeIntegration, ...webViewProps } = this.props;
+    const handleNavigationStateChange = useCallback(
+      (navState: any) => {
+        if (isInitializedRef.current && reactTagRef.current != null) {
+          console.log('HyperWebView: attach on HyperWebView');
+          HyperWebViewModule.attachHyperWebView(reactTagRef.current).catch(
+            (error: unknown) =>
+              console.warn('Failed to attach HyperWebView:', error)
+          );
+        }
+        onNavigationStateChange?.(navState);
+      },
+      [onNavigationStateChange]
+    );
 
     return (
       <WebView
+        ref={ref}
         {...webViewProps}
-        onLoadStart={this.handleLoadStart}
-        onNavigationStateChange={this.handleNavigationStateChange}
+        onLoadStart={handleLoadStart}
+        onNavigationStateChange={handleNavigationStateChange}
       />
     );
   }
-}
+);
+
+export default HyperWebView;
